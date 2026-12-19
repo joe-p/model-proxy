@@ -310,6 +310,20 @@ func (p *Provider) authorize(ctx context.Context, req *http.Request) error {
 // ({"models":[{"slug":...}]}), so a single implementation serves every
 // provider.
 func (p *Provider) Models(ctx context.Context) ([]string, error) {
+	entries, err := p.ModelCatalog(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		ids = append(ids, entry.ID)
+	}
+	return ids, nil
+}
+
+// ModelCatalog lists upstream models with any OpenRouter-shaped metadata they
+// advertise. Callers that only need ids can use Models.
+func (p *Provider) ModelCatalog(ctx context.Context) ([]provider.ModelEntry, error) {
 	endpoint := p.baseURL + p.modelsPath
 	if p.modelsQuery != "" {
 		endpoint += "?" + p.modelsQuery
@@ -346,11 +360,11 @@ func (p *Provider) Models(ctx context.Context) ([]string, error) {
 		return nil, fmt.Errorf("upstream model listing returned %d: %s", resp.StatusCode, snippet(body))
 	}
 
-	ids, err := parseModelIDs(body)
+	entries, err := parseModelEntries(body)
 	if err != nil {
 		return nil, fmt.Errorf("parse upstream model listing: %w", err)
 	}
-	return ids, nil
+	return entries, nil
 }
 
 // ModelEndpoints fetches the serving options for one model. OpenRouter exposes
@@ -431,24 +445,44 @@ func escapeModelPath(modelID string) string {
 	return strings.Join(parts, "/")
 }
 
-func parseModelIDs(body []byte) ([]string, error) {
+type rawModelEntry struct {
+	ID            string `json:"id"`
+	Slug          string `json:"slug"`
+	ContextLength int64  `json:"context_length"`
+	Architecture  *struct {
+		InputModalities  []string `json:"input_modalities"`
+		OutputModalities []string `json:"output_modalities"`
+	} `json:"architecture"`
+	TopProvider *struct {
+		ContextLength       int64 `json:"context_length"`
+		MaxCompletionTokens int64 `json:"max_completion_tokens"`
+	} `json:"top_provider"`
+	Pricing *struct {
+		Prompt         json.RawMessage `json:"prompt"`
+		Completion     json.RawMessage `json:"completion"`
+		InputCacheRead json.RawMessage `json:"input_cache_read"`
+	} `json:"pricing"`
+	Reasoning           json.RawMessage `json:"reasoning"`
+	ToolUse             *bool           `json:"tool_use"`
+	SupportedParameters []string        `json:"supported_parameters"`
+}
+
+func parseModelEntries(body []byte) ([]provider.ModelEntry, error) {
 	var payload struct {
-		Data []struct {
-			ID string `json:"id"`
-		} `json:"data"`
-		Models []struct {
-			Slug string `json:"slug"`
-			ID   string `json:"id"`
-		} `json:"models"`
+		Data   []rawModelEntry `json:"data"`
+		Models []rawModelEntry `json:"models"`
 	}
 	if err := json.Unmarshal(body, &payload); err != nil {
 		return nil, err
 	}
 
 	seen := make(map[string]struct{}, len(payload.Data)+len(payload.Models))
-	ids := make([]string, 0, len(payload.Data)+len(payload.Models))
-	add := func(id string) {
-		id = strings.TrimSpace(id)
+	entries := make([]provider.ModelEntry, 0, len(payload.Data)+len(payload.Models))
+	add := func(raw rawModelEntry) {
+		id := strings.TrimSpace(raw.ID)
+		if id == "" {
+			id = strings.TrimSpace(raw.Slug)
+		}
 		if id == "" {
 			return
 		}
@@ -456,19 +490,75 @@ func parseModelIDs(body []byte) ([]string, error) {
 			return
 		}
 		seen[id] = struct{}{}
-		ids = append(ids, id)
-	}
-	for _, entry := range payload.Data {
-		add(entry.ID)
-	}
-	for _, entry := range payload.Models {
-		if entry.Slug != "" {
-			add(entry.Slug)
-			continue
+		entry := provider.ModelEntry{
+			ID:                  id,
+			ContextLength:       raw.ContextLength,
+			Reasoning:           parseReasoning(raw.Reasoning),
+			ToolUse:             raw.ToolUse,
+			SupportedParameters: raw.SupportedParameters,
 		}
-		add(entry.ID)
+		if entry.ContextLength <= 0 && raw.TopProvider != nil {
+			entry.ContextLength = raw.TopProvider.ContextLength
+		}
+		if raw.TopProvider != nil {
+			entry.MaxOutputTokens = raw.TopProvider.MaxCompletionTokens
+		}
+		if raw.Architecture != nil {
+			entry.InputModalities = raw.Architecture.InputModalities
+			entry.OutputModalities = raw.Architecture.OutputModalities
+		}
+		if raw.Pricing != nil {
+			prompt := rawPricingValue(raw.Pricing.Prompt)
+			completion := rawPricingValue(raw.Pricing.Completion)
+			if prompt != "" || completion != "" {
+				entry.Pricing = &provider.ModelPricing{
+					Prompt:         prompt,
+					Completion:     completion,
+					InputCacheRead: rawPricingValue(raw.Pricing.InputCacheRead),
+				}
+			}
+		}
+		entries = append(entries, entry)
 	}
-	return ids, nil
+	for _, raw := range payload.Data {
+		add(raw)
+	}
+	for _, raw := range payload.Models {
+		add(raw)
+	}
+	return entries, nil
+}
+
+func rawPricingValue(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		return strings.TrimSpace(text)
+	}
+	var number json.Number
+	if err := json.Unmarshal(raw, &number); err == nil {
+		return number.String()
+	}
+	return ""
+}
+
+func parseReasoning(raw json.RawMessage) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	var enabled bool
+	if err := json.Unmarshal(raw, &enabled); err == nil {
+		return enabled
+	}
+	var detail struct {
+		Supported bool `json:"supported"`
+	}
+	if err := json.Unmarshal(raw, &detail); err == nil {
+		return detail.Supported
+	}
+	return false
 }
 
 func snippet(body []byte) string {

@@ -60,6 +60,37 @@ type ModelLister interface {
 	Models(ctx context.Context) ([]string, error)
 }
 
+// ModelPricing is an upstream-advertised price in OpenRouter's units: USD per
+// token, carried as decimal strings so clients parsing the OpenRouter schema
+// get the advertised value back without float-formatting noise.
+type ModelPricing struct {
+	Prompt         string
+	Completion     string
+	InputCacheRead string
+}
+
+// ModelEntry is one entry from an upstream model listing. Only ID is
+// guaranteed; metadata fields are populated when the upstream advertises an
+// OpenRouter-shaped model object.
+type ModelEntry struct {
+	ID                  string
+	ContextLength       int64
+	MaxOutputTokens     int64
+	InputModalities     []string
+	OutputModalities    []string
+	Pricing             *ModelPricing
+	Reasoning           bool
+	ToolUse             *bool
+	SupportedParameters []string
+}
+
+// ModelCatalogLister is implemented by providers that can return upstream
+// model metadata alongside ids. Providers that only implement ModelLister keep
+// working with bare ids.
+type ModelCatalogLister interface {
+	ModelCatalog(ctx context.Context) ([]ModelEntry, error)
+}
+
 // Endpoint describes one serving option for a model, as reported by an
 // upstream that routes a model to multiple providers.
 type Endpoint struct {

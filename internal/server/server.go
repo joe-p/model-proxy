@@ -53,34 +53,34 @@ const (
 )
 
 type discoveredModels struct {
-	ids     []string
+	models  []provider.ModelEntry
 	expires time.Time
 }
 
-// modelsCache holds the upstream model ids reported by passthrough providers.
+// modelsCache holds the upstream models reported by passthrough providers.
 // It is keyed by provider name and cleared whenever the configuration reloads.
 type modelsCache struct {
 	mu      sync.Mutex
 	entries map[string]discoveredModels
 }
 
-func (c *modelsCache) get(name string) ([]string, bool) {
+func (c *modelsCache) get(name string) ([]provider.ModelEntry, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry, ok := c.entries[name]
 	if !ok || time.Now().After(entry.expires) {
 		return nil, false
 	}
-	return entry.ids, true
+	return entry.models, true
 }
 
-func (c *modelsCache) put(name string, ids []string) {
+func (c *modelsCache) put(name string, models []provider.ModelEntry) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.entries == nil {
 		c.entries = make(map[string]discoveredModels)
 	}
-	c.entries[name] = discoveredModels{ids: ids, expires: time.Now().Add(modelDiscoveryTTL)}
+	c.entries[name] = discoveredModels{models: models, expires: time.Now().Add(modelDiscoveryTTL)}
 }
 
 func (c *modelsCache) clear() {
@@ -142,31 +142,41 @@ type Server struct {
 	options      []Option
 }
 
-// passthroughModels returns the upstream model ids a passthrough provider
+// passthroughModels returns the upstream models a passthrough provider
 // advertises, consulting the cache first.
-func (s *Server) passthroughModels(ctx context.Context, st *state, providerName string) []string {
-	if ids, ok := s.models.get(providerName); ok {
-		return ids
+func (s *Server) passthroughModels(ctx context.Context, st *state, providerName string) []provider.ModelEntry {
+	if models, ok := s.models.get(providerName); ok {
+		return models
 	}
 
-	lister, ok := st.providers[providerName].(provider.ModelLister)
-	if !ok {
+	var models []provider.ModelEntry
+	var err error
+	discoveryCtx, cancel := context.WithTimeout(ctx, modelDiscoveryTimeout)
+	defer cancel()
+
+	switch lister := st.providers[providerName].(type) {
+	case provider.ModelCatalogLister:
+		models, err = lister.ModelCatalog(discoveryCtx)
+	case provider.ModelLister:
+		var ids []string
+		ids, err = lister.Models(discoveryCtx)
+		models = make([]provider.ModelEntry, 0, len(ids))
+		for _, id := range ids {
+			models = append(models, provider.ModelEntry{ID: id})
+		}
+	default:
 		st.logger.Warn("model discovery is not supported by provider", "provider", providerName)
 		s.models.put(providerName, nil)
 		return nil
 	}
-
-	discoveryCtx, cancel := context.WithTimeout(ctx, modelDiscoveryTimeout)
-	defer cancel()
-	ids, err := lister.Models(discoveryCtx)
 	if err != nil {
 		st.logger.Warn("model discovery failed", "provider", providerName, "error", err)
 		s.models.put(providerName, nil)
 		return nil
 	}
-	st.logger.Debug("model discovery succeeded", "provider", providerName, "models", len(ids))
-	s.models.put(providerName, ids)
-	return ids
+	st.logger.Debug("model discovery succeeded", "provider", providerName, "models", len(models))
+	s.models.put(providerName, models)
+	return models
 }
 
 // modelEndpoints returns the per-endpoint serving options for a model,

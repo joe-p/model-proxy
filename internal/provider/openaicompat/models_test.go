@@ -32,6 +32,44 @@ func newProvider(t *testing.T, opts openaicompat.Options) *openaicompat.Provider
 	return p
 }
 
+func TestModelCatalogParsesOpenRouterMetadata(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{
+			"id":"zerosignal/Model-A",
+			"context_length":65536,
+			"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},
+			"pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_read":"0.0000001"},
+			"top_provider":{"context_length":65536,"max_completion_tokens":8192},
+			"reasoning":{"supported":true},
+			"tool_use":true
+		}]}`))
+	}))
+	defer upstream.Close()
+
+	p := newProvider(t, openaicompat.Options{BaseURL: upstream.URL + "/v1"})
+	entries, err := p.ModelCatalog(context.Background())
+	if err != nil {
+		t.Fatalf("ModelCatalog: %v", err)
+	}
+	if len(entries) != 1 {
+		t.Fatalf("entries = %+v, want 1", entries)
+	}
+	got := entries[0]
+	if got.ID != "zerosignal/Model-A" || got.ContextLength != 65536 || got.MaxOutputTokens != 8192 {
+		t.Fatalf("entry identity/sizing = %+v", got)
+	}
+	if got.Pricing == nil || got.Pricing.Prompt != "0.000001" || got.Pricing.Completion != "0.000002" || got.Pricing.InputCacheRead != "0.0000001" {
+		t.Fatalf("entry pricing = %+v", got.Pricing)
+	}
+	if len(got.InputModalities) != 2 || len(got.OutputModalities) != 1 {
+		t.Fatalf("entry modalities = %+v", got)
+	}
+	if !got.Reasoning || got.ToolUse == nil || !*got.ToolUse {
+		t.Fatalf("entry capabilities = %+v", got)
+	}
+}
+
 func TestModelsParsesOpenAIShape(t *testing.T) {
 	var gotPath, gotAuth string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

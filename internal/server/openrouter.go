@@ -81,13 +81,14 @@ func (s *Server) modelsPayload(ctx context.Context, st *state, entries []modelEn
 // modelEntry is one model id the proxy exposes, with the metadata needed to
 // describe it.
 type modelEntry struct {
-	ID          string
-	Name        string
-	Provider    string
-	Upstream    string
-	Passthrough bool
-	ExtraBody   map[string]json.RawMessage
-	Pricing     *config.ModelPricing
+	ID            string
+	Name          string
+	Provider      string
+	Upstream      string
+	Passthrough   bool
+	ExtraBody     map[string]json.RawMessage
+	Pricing       *config.ModelPricing
+	UpstreamModel *provider.ModelEntry
 }
 
 // modelEntries returns every model id an authenticated key may use: configured
@@ -113,7 +114,8 @@ func (s *Server) modelEntries(ctx context.Context, st *state, key *config.Virtua
 	}
 
 	for _, providerName := range st.cfg.PassthroughProviderNames() {
-		for _, id := range s.passthroughModels(ctx, st, providerName) {
+		for _, discovered := range s.passthroughModels(ctx, st, providerName) {
+			id := discovered.ID
 			// Passthrough ids carry their provider as a prefix, matching the
 			// shape of configured aliases and keeping ids from different
 			// passthrough providers distinct.
@@ -126,13 +128,15 @@ func (s *Server) modelEntries(ctx context.Context, st *state, key *config.Virtua
 				continue
 			}
 			seen[alias] = struct{}{}
+			metadata := discovered
 			entries = append(entries, modelEntry{
-				ID:          alias,
-				Name:        alias,
-				Provider:    providerName,
-				Upstream:    id,
-				Passthrough: true,
-				ExtraBody:   st.cfg.Providers[providerName].ExtraBody,
+				ID:            alias,
+				Name:          alias,
+				Provider:      providerName,
+				Upstream:      id,
+				Passthrough:   true,
+				ExtraBody:     st.cfg.Providers[providerName].ExtraBody,
+				UpstreamModel: &metadata,
 			})
 		}
 	}
@@ -208,6 +212,12 @@ func (s *Server) openRouterModelList(ctx context.Context, st *state, entries []m
 		var known bool
 		if catalog != nil && providerCfg.PricingProvider != "" {
 			info, known = catalog.LookupModel(providerCfg.PricingProvider, entry.Upstream)
+		}
+		if !known && entry.UpstreamModel != nil {
+			if upstreamInfo, ok := modelInfoFromUpstream(*entry.UpstreamModel); ok {
+				info = upstreamInfo
+				known = true
+			}
 		}
 
 		inputModalities := normalizeModalities(info.InputModalities, known, info.Attachment)
@@ -391,6 +401,68 @@ func openRouterPricingFor(modelPricing *config.ModelPricing, info pricing.ModelI
 		})
 	}
 	return pricingBody
+}
+
+// modelInfoFromUpstream converts an upstream OpenRouter-shaped model entry into
+// the catalog metadata shape. It reports false for a bare id so unknown models
+// keep the permissive defaults instead of looking like known models with no
+// capabilities.
+func modelInfoFromUpstream(entry provider.ModelEntry) (pricing.ModelInfo, bool) {
+	info := pricing.ModelInfo{
+		ContextLength:    entry.ContextLength,
+		MaxOutputTokens:  entry.MaxOutputTokens,
+		InputModalities:  entry.InputModalities,
+		OutputModalities: entry.OutputModalities,
+		Reasoning:        entry.Reasoning,
+	}
+	if entry.ToolUse != nil {
+		info.ToolCall = *entry.ToolUse
+	} else if len(entry.SupportedParameters) > 0 {
+		info.ToolCall = containsString(entry.SupportedParameters, "tools")
+	} else {
+		// Like an unknown catalog model, absence of a tool-use signal is not a
+		// claim that tools are unsupported; most chat models accept them.
+		info.ToolCall = true
+	}
+	if entry.Pricing != nil {
+		input, inputOK := perTokenToPerMillion(entry.Pricing.Prompt)
+		output, outputOK := perTokenToPerMillion(entry.Pricing.Completion)
+		if inputOK && outputOK {
+			rates := pricing.Rates{
+				Input:       input,
+				Output:      output,
+				CachedInput: input,
+				CacheWrite:  input,
+			}
+			if cached, ok := perTokenToPerMillion(entry.Pricing.InputCacheRead); ok {
+				rates.CachedInput = cached
+			}
+			info.Rates = rates
+			info.RateTable = []pricing.TierRate{{MinPromptTokens: 0, Rates: rates}}
+		}
+	}
+	hasMetadata := info.ContextLength > 0 || info.MaxOutputTokens > 0 ||
+		len(info.InputModalities) > 0 || len(info.OutputModalities) > 0 ||
+		info.Reasoning || entry.ToolUse != nil || len(info.RateTable) > 0 ||
+		len(entry.SupportedParameters) > 0
+	return info, hasMetadata
+}
+
+func perTokenToPerMillion(value string) (float64, bool) {
+	parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+	if err != nil || math.IsNaN(parsed) || math.IsInf(parsed, 0) || parsed < 0 {
+		return 0, false
+	}
+	return parsed * 1_000_000, true
+}
+
+func containsString(values []string, target string) bool {
+	for _, value := range values {
+		if value == target {
+			return true
+		}
+	}
+	return false
 }
 
 func perToken(perMillion float64) string {

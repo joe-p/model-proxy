@@ -1348,6 +1348,100 @@ func TestModelsListsDiscoveredPassthroughModels(t *testing.T) {
 	}
 }
 
+func TestModelsListsDiscoveredPassthroughMetadata(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/endpoints") {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		if r.URL.Path != "/models" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"data":[{
+			"id":"zerosignal/Model-A",
+			"context_length":65536,
+			"architecture":{"input_modalities":["text","image"],"output_modalities":["text"]},
+			"pricing":{"prompt":"0.000001","completion":"0.000002","input_cache_read":"0.0000001"},
+			"top_provider":{"context_length":65536,"max_completion_tokens":8192},
+			"reasoning":{"supported":true},
+			"tool_use":true
+		}]}`))
+	}))
+	defer upstream.Close()
+
+	proxy, _ := passthroughProxy(t, upstream, nil)
+
+	req, _ := http.NewRequest(http.MethodGet, proxy.URL+"/v1/models", nil)
+	req.Header.Set("Authorization", "Bearer test-key")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("GET models: %v", err)
+	}
+	defer resp.Body.Close()
+
+	var payload struct {
+		Data []struct {
+			ID            string `json:"id"`
+			ContextLength int64  `json:"context_length"`
+			Architecture  struct {
+				InputModalities []string `json:"input_modalities"`
+			} `json:"architecture"`
+			Pricing *struct {
+				Prompt         string `json:"prompt"`
+				Completion     string `json:"completion"`
+				InputCacheRead string `json:"input_cache_read"`
+			} `json:"pricing"`
+			TopProvider struct {
+				MaxCompletionTokens int64 `json:"max_completion_tokens"`
+			} `json:"top_provider"`
+			SupportedParameters []string `json:"supported_parameters"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&payload); err != nil {
+		t.Fatalf("decode models: %v", err)
+	}
+
+	var got *struct {
+		ID            string `json:"id"`
+		ContextLength int64  `json:"context_length"`
+		Architecture  struct {
+			InputModalities []string `json:"input_modalities"`
+		} `json:"architecture"`
+		Pricing *struct {
+			Prompt         string `json:"prompt"`
+			Completion     string `json:"completion"`
+			InputCacheRead string `json:"input_cache_read"`
+		} `json:"pricing"`
+		TopProvider struct {
+			MaxCompletionTokens int64 `json:"max_completion_tokens"`
+		} `json:"top_provider"`
+		SupportedParameters []string `json:"supported_parameters"`
+	}
+	for i := range payload.Data {
+		if payload.Data[i].ID == "openrouter/zerosignal/Model-A" {
+			got = &payload.Data[i]
+			break
+		}
+	}
+	if got == nil {
+		t.Fatalf("discovered model missing: %+v", payload.Data)
+	}
+	if got.ContextLength != 65536 || got.TopProvider.MaxCompletionTokens != 8192 {
+		t.Fatalf("metadata = %+v", got)
+	}
+	if got.Pricing == nil || got.Pricing.Prompt != "0.000001" || got.Pricing.Completion != "0.000002" || got.Pricing.InputCacheRead != "0.0000001" {
+		t.Fatalf("pricing = %+v", got.Pricing)
+	}
+	if len(got.Architecture.InputModalities) != 2 {
+		t.Fatalf("modalities = %+v", got.Architecture.InputModalities)
+	}
+	if !strings.Contains(strings.Join(got.SupportedParameters, ","), "reasoning") || !strings.Contains(strings.Join(got.SupportedParameters, ","), "tools") {
+		t.Fatalf("supported parameters = %v", got.SupportedParameters)
+	}
+}
+
 func TestModelsAliasWinsOverDiscoveredPassthroughID(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/models" {
