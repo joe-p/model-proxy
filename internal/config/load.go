@@ -68,21 +68,22 @@ type rawPolicy struct {
 }
 
 type rawProvider struct {
-	Type                  string         `json:"type"`
-	BaseURL               string         `json:"base_url"`
-	ImagesPath            string         `json:"images_path"`
-	ImagesEditFormat      string         `json:"images_edit_format"`
-	APIKeyEnv             string         `json:"api_key_env"`
-	AuthDir               string         `json:"auth_dir"`
-	BillingMode           string         `json:"billing_mode"`
-	PricingProvider       string         `json:"pricing_provider"`
-	PassthroughModels     bool           `json:"passthrough_models"`
-	ClientVersion         string         `json:"client_version"`
-	DialTimeout           *string        `json:"dial_timeout"`
-	ResponseHeaderTimeout *string        `json:"response_header_timeout"`
-	Referer               string         `json:"referer"`
-	Title                 string         `json:"title"`
-	ExtraBody             map[string]any `json:"extra_body"`
+	Type                  string            `json:"type"`
+	BaseURL               string            `json:"base_url"`
+	ImagesPath            string            `json:"images_path"`
+	ImagesEditFormat      string            `json:"images_edit_format"`
+	APIKeyEnv             string            `json:"api_key_env"`
+	AuthDir               string            `json:"auth_dir"`
+	BillingMode           string            `json:"billing_mode"`
+	PricingProvider       string            `json:"pricing_provider"`
+	PassthroughModels     bool              `json:"passthrough_models"`
+	ClientVersion         string            `json:"client_version"`
+	DialTimeout           *string           `json:"dial_timeout"`
+	ResponseHeaderTimeout *string           `json:"response_header_timeout"`
+	Referer               string            `json:"referer"`
+	Title                 string            `json:"title"`
+	Headers               map[string]string `json:"headers"`
+	ExtraBody             map[string]any    `json:"extra_body"`
 }
 
 type rawModel struct {

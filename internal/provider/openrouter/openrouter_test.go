@@ -36,6 +36,7 @@ func TestChatCompletionsSendsAttributionHeaders(t *testing.T) {
 		"https://example.test",
 		"model-proxy-test",
 		"",
+		nil,
 	)
 	if err != nil {
 		t.Fatalf("New: %v", err)

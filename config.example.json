@@ -127,6 +127,13 @@
       "dial_timeout": "10s",
       "response_header_timeout": "120s",
 
+      // Optional extra HTTP headers sent on every upstream request for this
+      // provider. Proxy-managed headers such as Authorization, Content-Type,
+      // Accept, and X-Request-ID cannot be overridden here.
+      "headers": {
+        "X-Zs-Require-TEE": "true"
+      },
+
       // Private AI Gateway reads ACI routing constraints from the request
       // body. aci_verified makes the gateway fail closed unless the selected
       // upstream passed attestation verification.

@@ -112,6 +112,7 @@ func newTestProxyWithPricing(t *testing.T, upstreamURL, providerType string, twe
 			providerCfg.Referer,
 			providerCfg.Title,
 			providerCfg.ImagesPath,
+			providerCfg.Headers,
 		)
 	case "openai-compatible":
 		p, err = openai.New(
@@ -121,6 +122,7 @@ func newTestProxyWithPricing(t *testing.T, upstreamURL, providerType string, twe
 			providerCfg.DialTimeout,
 			providerCfg.ResponseHeaderTimeout,
 			providerCfg.ImagesPath,
+			providerCfg.Headers,
 		)
 	default:
 		t.Fatalf("unsupported test provider type %q", providerType)

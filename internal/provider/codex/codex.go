@@ -33,7 +33,7 @@ type Provider struct {
 //
 // clientVersion is required by the Codex model listing endpoint. When empty,
 // the provider still serves chat and responses; only model discovery fails.
-func New(name, baseURL, apiKey, authDir, clientVersion string, dialTimeout, responseHeaderTimeout time.Duration) (*Provider, error) {
+func New(name, baseURL, apiKey, authDir, clientVersion string, dialTimeout, responseHeaderTimeout time.Duration, extraHeaders ...map[string]string) (*Provider, error) {
 	usageURL, err := usageEndpoint(baseURL)
 	if err != nil {
 		return nil, err
@@ -42,6 +42,11 @@ func New(name, baseURL, apiKey, authDir, clientVersion string, dialTimeout, resp
 	headers := map[string]string{
 		"originator":  DefaultOriginator,
 		"OpenAI-Beta": "responses=experimental",
+	}
+	for _, extra := range extraHeaders {
+		for key, value := range extra {
+			headers[key] = value
+		}
 	}
 	opts := openaicompat.Options{
 		Name:                  name,

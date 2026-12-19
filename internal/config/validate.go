@@ -219,6 +219,10 @@ func resolve(envPath, configDir string, raw rawConfig, dotenv map[string]string)
 		if err != nil {
 			return nil, err
 		}
+		headers, err := normalizeProviderHeaders(rawProvider.Headers, fmt.Sprintf("provider %q headers", name))
+		if err != nil {
+			return nil, err
+		}
 		extraBody, err := normalizeExtraBody(rawProvider.ExtraBody, fmt.Sprintf("provider %q extra_body", name))
 		if err != nil {
 			return nil, err
@@ -239,6 +243,7 @@ func resolve(envPath, configDir string, raw rawConfig, dotenv map[string]string)
 			ResponseHeaderTimeout: responseTimeout,
 			Referer:               strings.TrimSpace(rawProvider.Referer),
 			Title:                 strings.TrimSpace(rawProvider.Title),
+			Headers:               headers,
 			ExtraBody:             extraBody,
 		}
 	}

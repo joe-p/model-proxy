@@ -60,6 +60,7 @@ func TestChatCompletionsUsesOpenAIEndpointAndHeaders(t *testing.T) {
 		time.Second,
 		time.Second,
 		"",
+		nil,
 	)
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -85,6 +86,48 @@ func TestChatCompletionsUsesOpenAIEndpointAndHeaders(t *testing.T) {
 	}
 }
 
+func TestCustomHeadersAreSentOnEveryRequest(t *testing.T) {
+	var seen int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen++
+		if got := r.Header.Get("X-Zs-Require-TEE"); got != "true" {
+			t.Errorf("%s header = %q", r.URL.Path, got)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"choices":[],"data":[]}`))
+	}))
+	defer upstream.Close()
+
+	p, err := openai.New(
+		"phala",
+		upstream.URL+"/v1",
+		"key",
+		time.Second,
+		time.Second,
+		"",
+		map[string]string{"X-Zs-Require-TEE": "true"},
+	)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	resp, err := p.ChatCompletions(context.Background(), provider.Request{Body: []byte(`{}`)})
+	if err != nil {
+		t.Fatalf("ChatCompletions: %v", err)
+	}
+	resp.Body.Close()
+	resp, err = p.Images(context.Background(), provider.Request{Body: []byte(`{}`)})
+	if err != nil {
+		t.Fatalf("Images: %v", err)
+	}
+	resp.Body.Close()
+	if _, err := p.Models(context.Background()); err != nil {
+		t.Fatalf("Models: %v", err)
+	}
+	if seen != 3 {
+		t.Fatalf("upstream requests = %d, want 3", seen)
+	}
+}
+
 func TestChatCompletionsDefaultsAcceptForStreaming(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Accept"); got != "text/event-stream" {
@@ -95,7 +138,7 @@ func TestChatCompletionsDefaultsAcceptForStreaming(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	p, err := openai.New("phala", upstream.URL+"/v1", "key", time.Second, time.Second, "")
+	p, err := openai.New("phala", upstream.URL+"/v1", "key", time.Second, time.Second, "", nil)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

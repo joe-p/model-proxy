@@ -644,6 +644,75 @@ func TestLoadMergesExtraBody(t *testing.T) {
 	}
 }
 
+func TestLoadProviderHeaders(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "config.json", `{
+  "auth": {"enabled": false},
+  "providers": {
+    "phala": {
+      "type": "openai-compatible",
+      "base_url": "https://inference.phala.com/v1",
+      "api_key_env": "PHALA_KEY",
+      "headers": {"x-zs-require-tee": "true", " X-Custom ": "value"}
+    }
+  },
+  "models": {
+    "private": {"provider": "phala", "upstream": "z-ai/glm-5.3"}
+  }
+}`)
+	t.Setenv("PHALA_KEY", "upstream")
+
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	headers := cfg.Providers["phala"].Headers
+	if got := headers["X-Zs-Require-Tee"]; got != "true" {
+		t.Fatalf("X-Zs-Require-Tee = %q, headers = %+v", got, headers)
+	}
+	if got := headers["X-Custom"]; got != "value" {
+		t.Fatalf("X-Custom = %q, headers = %+v", got, headers)
+	}
+}
+
+func TestLoadRejectsInvalidProviderHeaders(t *testing.T) {
+	tests := []struct {
+		name    string
+		headers string
+		want    string
+	}{
+		{name: "reserved authorization", headers: `{"Authorization": "Bearer x"}`, want: "managed by the proxy"},
+		{name: "reserved content type", headers: `{"content-type": "text/plain"}`, want: "managed by the proxy"},
+		{name: "invalid name", headers: `{"Bad Header": "x"}`, want: "invalid header name"},
+		{name: "empty name", headers: `{" ": "x"}`, want: "must not be empty"},
+		{name: "invalid value", headers: `{"X-Test": "a\nb"}`, want: "invalid control character"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := writeFile(t, dir, "config.json", `{
+  "auth": {"enabled": false},
+  "providers": {
+    "phala": {
+      "type": "openai-compatible",
+      "base_url": "https://inference.phala.com/v1",
+      "api_key_env": "PHALA_KEY",
+      "headers": `+tc.headers+`
+    }
+  },
+  "models": {
+    "private": {"provider": "phala", "upstream": "z-ai/glm-5.3"}
+  }
+}`)
+			t.Setenv("PHALA_KEY", "upstream")
+			_, err := Load(path)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("expected %q error, got %v", tc.want, err)
+			}
+		})
+	}
+}
+
 func TestLoadRejectsReservedExtraBodyFields(t *testing.T) {
 	for _, field := range []string{"model", "messages", "stream", "models", "route", "plugins"} {
 		t.Run(field, func(t *testing.T) {

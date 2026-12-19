@@ -157,6 +157,7 @@ type ProviderConfig struct {
 	ResponseHeaderTimeout time.Duration
 	Referer               string
 	Title                 string
+	Headers               map[string]string
 	ExtraBody             map[string]json.RawMessage
 }
 

@@ -214,6 +214,11 @@ attribution headers, and a Private AI Gateway provider with ACI constraints.
       "dial_timeout": "10s",
       "response_header_timeout": "120s",
 
+      // Extra HTTP headers sent on every upstream request for this provider.
+      "headers": {
+        "X-Zs-Require-TEE": "true"
+      },
+
       // Private AI Gateway reads ACI routing constraints from the request
       // body. aci_verified makes the gateway fail closed unless the selected
       // upstream passed attestation verification.
@@ -341,6 +346,13 @@ used. Supported types are:
 - `codex` (alias `chatgpt`): Responses API transport authenticated with OpenAI
   Codex CLI OAuth credentials. Chat Completions requests are bridged to the
   Responses API. See [Codex auth](#codex-auth).
+
+Providers may set `headers`, a map of extra HTTP headers applied to every
+upstream request for that provider (chat, responses, images, model discovery,
+and usage), for example `"headers": {"X-Zs-Require-TEE": "true"}`. Header names
+are canonicalized. Proxy-managed headers (`Authorization`, `Content-Type`,
+`Accept`, `X-Request-ID`, `Host`, `Content-Length`, hop-by-hop headers) are
+rejected at config load.
 
 The Claude subscription proxy is not a provider type. Enable it with the
 top-level `enable_claude_subscription` flag; see

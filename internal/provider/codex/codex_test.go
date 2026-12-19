@@ -103,7 +103,7 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 	}))
 	defer upstream.Close()
 
-	p, err := codex.New("codex", upstream.URL+"/backend-api/codex", "", dir, "", time.Second, time.Second)
+	p, err := codex.New("codex", upstream.URL+"/backend-api/codex", "", dir, "", time.Second, time.Second, nil)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestProviderResponsesUsesCodexResponsesPath(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	p, err := codex.New("codex", upstream.URL+"/backend-api/codex", "", dir, "", time.Second, time.Second)
+	p, err := codex.New("codex", upstream.URL+"/backend-api/codex", "", dir, "", time.Second, time.Second, nil)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -202,7 +202,7 @@ func TestProviderUsageProxiesWhamUsage(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	p, err := codex.New("codex", upstream.URL+"/backend-api/codex", "", dir, "", time.Second, time.Second)
+	p, err := codex.New("codex", upstream.URL+"/backend-api/codex", "", dir, "", time.Second, time.Second, nil)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -240,7 +240,7 @@ func TestProviderStaticAPIKeyTakesPrecedence(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	p, err := codex.New("codex", upstream.URL, staticKey, t.TempDir(), "", time.Second, time.Second)
+	p, err := codex.New("codex", upstream.URL, staticKey, t.TempDir(), "", time.Second, time.Second, nil)
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}

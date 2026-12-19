@@ -29,6 +29,7 @@ func TestLiveChatCompletion(t *testing.T) {
 		"",
 		"model-proxy-integration-test",
 		"",
+		nil,
 	)
 	if err != nil {
 		t.Fatalf("openrouter.New: %v", err)
