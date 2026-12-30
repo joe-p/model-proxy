@@ -21,6 +21,8 @@ proxying at `/claude_sub/`.
   tools, with streaming response passthrough and usage/cost logging.
 - `GET /backend-api/wham/usage` for Codex subscription usage, forwarded through
   the configured `codex` provider and returned unchanged.
+- `GET /inference/go/v1/usage` for OpenCode Go subscription usage, forwarded
+  through the configured `opencode-go` provider and returned unchanged.
 - `/claude_sub/*` transparent Anthropic Messages API proxy for Claude Code
   subscription logins, with usage and API-equivalent cost logging.
 - `GET /v1/models` backed by a strict alias registry, optionally merged with
@@ -516,6 +518,18 @@ aliases and `passthrough_models`. With a pricing catalog, the `opencode-go`
 models.dev namespace supplies metadata and API-equivalent estimates. Because Go
 is a subscription, its models are listed without per-token prices unless
 `billing_mode` is overridden.
+
+`GET /inference/go/v1/usage` forwards OpenCode Go's subscription usage payload
+(`rolling`, `weekly`, and `monthly` meters) through the configured
+`opencode-go` provider. The caller authenticates with a model-proxy virtual key;
+the upstream Go key comes from the provider configuration. With one
+`opencode-go` provider it is selected automatically; with several, pass
+`?provider=<name>`. `GET /opencode-go/usage` is an alias.
+
+```sh
+curl http://127.0.0.1:8080/inference/go/v1/usage \
+  -H "Authorization: Bearer $PROXY_KEY_LAPTOP"
+```
 
 ### Claude subscription proxy
 

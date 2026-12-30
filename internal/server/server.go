@@ -234,6 +234,11 @@ func New(cfg *config.Config, providers map[string]provider.Provider, logger *slo
 	// Codex clients and usage extensions expect ChatGPT's usage path. The
 	// handler forwards it to the configured Codex provider.
 	s.mux.HandleFunc("/backend-api/wham/usage", s.handleUsage)
+	// OpenCode Go exposes subscription usage at /inference/go/v1/usage. Mirror
+	// that upstream path (with a provider-name alias) through the configured
+	// opencode-go provider.
+	s.mux.HandleFunc("/inference/go/v1/usage", s.handleOpenCodeGoUsage)
+	s.mux.HandleFunc("/opencode-go/usage", s.handleOpenCodeGoUsage)
 	// Claude Code points ANTHROPIC_BASE_URL at /claude_sub/ and sends its own
 	// subscription OAuth token in Authorization.
 	s.mux.HandleFunc("/claude_sub", s.handleClaudeSub)

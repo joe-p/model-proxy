@@ -2165,6 +2165,78 @@ func TestUsageSelectsCodexProvider(t *testing.T) {
 	}
 }
 
+func TestOpenCodeGoUsageRequiresAuthAndPassesThroughPayload(t *testing.T) {
+	const payload = `{"usage":{"rolling":{"status":"ok","percent":30},"weekly":{"status":"rate-limited","percent":100}}}`
+	providers := map[string]config.ProviderConfig{
+		"opencode-go": {Name: "opencode-go", Type: "opencode-go", BillingMode: "subscription"},
+	}
+	impls := map[string]provider.Provider{"opencode-go": &fakeUsageProvider{name: "opencode-go", body: payload}}
+	proxy := newUsageTestProxy(t, providers, impls)
+
+	resp := usageGet(t, proxy.URL+"/inference/go/v1/usage", "")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status without key = %d, want 401", resp.StatusCode)
+	}
+
+	for _, path := range []string{"/inference/go/v1/usage", "/opencode-go/usage"} {
+		resp = usageGet(t, proxy.URL+path, "test-key")
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatalf("read body: %v", err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200", path, resp.StatusCode)
+		}
+		if string(body) != payload {
+			t.Fatalf("%s body = %s", path, body)
+		}
+		if got := resp.Header.Get("Content-Type"); got != "application/json" {
+			t.Fatalf("%s content type = %q", path, got)
+		}
+	}
+}
+
+func TestOpenCodeGoUsageSelectsProvider(t *testing.T) {
+	providers := map[string]config.ProviderConfig{
+		"go-a":  {Name: "go-a", Type: "opencode-go"},
+		"go-b":  {Name: "go-b", Type: "opencode", BillingMode: "subscription"},
+		"codex": {Name: "codex", Type: "codex"},
+	}
+	impls := map[string]provider.Provider{
+		"go-a":  &fakeUsageProvider{name: "go-a", body: `{"account":"a"}`},
+		"go-b":  &fakeUsageProvider{name: "go-b", body: `{"account":"b"}`},
+		"codex": &fakeUsageProvider{name: "codex", body: `{"account":"codex"}`},
+	}
+	proxy := newUsageTestProxy(t, providers, impls)
+
+	resp := usageGet(t, proxy.URL+"/inference/go/v1/usage", "test-key")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("ambiguous status = %d, want 400", resp.StatusCode)
+	}
+
+	resp = usageGet(t, proxy.URL+"/inference/go/v1/usage?provider=go-b", "test-key")
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("selected status = %d, want 200", resp.StatusCode)
+	}
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read body: %v", err)
+	}
+	if string(body) != `{"account":"b"}` {
+		t.Fatalf("body = %s", body)
+	}
+
+	resp = usageGet(t, proxy.URL+"/inference/go/v1/usage?provider=codex", "test-key")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("wrong provider type status = %d, want 400", resp.StatusCode)
+	}
+}
+
 func TestUsageRejectsNonGet(t *testing.T) {
 	providers := map[string]config.ProviderConfig{
 		"codex": {Name: "codex", Type: "codex"},

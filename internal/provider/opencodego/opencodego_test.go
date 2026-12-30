@@ -196,3 +196,47 @@ func TestConfiguredHeadersApplyAndUserAgentCanBeOverridden(t *testing.T) {
 		t.Fatalf("headers user-agent=%q custom=%q", userAgent, custom)
 	}
 }
+
+func TestUsageFetchesDerivedEndpoint(t *testing.T) {
+	var mu sync.Mutex
+	var path, authorization, userAgent string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		path = r.URL.Path
+		authorization = r.Header.Get("Authorization")
+		userAgent = r.Header.Get("User-Agent")
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"usage":{"rolling":{"status":"ok","percent":30}}}`))
+	}))
+	defer upstream.Close()
+
+	p, err := opencodego.New(
+		"opencode-go",
+		upstream.URL+"/inference/go/openai/v1",
+		"go-key",
+		time.Second,
+		time.Second,
+		"",
+	)
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	resp, err := p.Usage(context.Background())
+	if err != nil {
+		t.Fatalf("Usage: %v", err)
+	}
+	resp.Body.Close()
+
+	mu.Lock()
+	defer mu.Unlock()
+	if path != "/inference/go/v1/usage" {
+		t.Fatalf("path = %q", path)
+	}
+	if authorization != "Bearer go-key" {
+		t.Fatalf("authorization = %q", authorization)
+	}
+	if userAgent != opencodego.DefaultUserAgent {
+		t.Fatalf("user agent = %q", userAgent)
+	}
+}

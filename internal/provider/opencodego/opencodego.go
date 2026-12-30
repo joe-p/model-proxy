@@ -11,7 +11,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -42,6 +44,10 @@ func New(name, baseURL, apiKey string, dialTimeout, responseHeaderTimeout time.D
 	if baseURL == "" {
 		baseURL = DefaultBaseURL
 	}
+	usageURL, err := usageEndpoint(baseURL)
+	if err != nil {
+		return nil, err
+	}
 	headers := map[string]string{"User-Agent": DefaultUserAgent}
 	for _, extra := range extraHeaders {
 		for key, value := range extra {
@@ -55,6 +61,7 @@ func New(name, baseURL, apiKey string, dialTimeout, responseHeaderTimeout time.D
 		DialTimeout:           dialTimeout,
 		ResponseHeaderTimeout: responseHeaderTimeout,
 		ImagesPath:            imagesPath,
+		UsageURL:              usageURL,
 		Headers:               headers,
 	})
 	if err != nil {
@@ -100,6 +107,40 @@ func (p *Provider) Models(ctx context.Context) ([]string, error) {
 // ModelCatalog lists upstream models with metadata.
 func (p *Provider) ModelCatalog(ctx context.Context) ([]provider.ModelEntry, error) {
 	return p.upstream.ModelCatalog(ctx)
+}
+
+// Usage fetches the OpenCode Go subscription's rolling, weekly, and monthly
+// usage meters. The raw upstream payload is returned unchanged.
+func (p *Provider) Usage(ctx context.Context) (*http.Response, error) {
+	return p.upstream.Usage(ctx)
+}
+
+// usageEndpoint derives the Go usage URL from the configured OpenAI-compatible
+// base URL. The standard base URL is
+// https://opencode.ai/inference/go/openai/v1, whose sibling usage endpoint is
+// https://opencode.ai/inference/go/v1/usage.
+func usageEndpoint(baseURL string) (string, error) {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return "", fmt.Errorf("parse OpenCode Go base URL: %w", err)
+	}
+	if u.Scheme == "" || u.Host == "" {
+		return "", fmt.Errorf("OpenCode Go base URL must include a scheme and host")
+	}
+
+	path := strings.TrimRight(u.Path, "/")
+	switch {
+	case strings.HasSuffix(path, "/openai/v1"):
+		path = strings.TrimSuffix(path, "/openai/v1") + "/v1/usage"
+	case strings.HasSuffix(path, "/v1"):
+		path += "/usage"
+	default:
+		path += "/v1/usage"
+	}
+	u.Path = path
+	u.RawQuery = ""
+	u.Fragment = ""
+	return u.String(), nil
 }
 
 func withSession(req provider.Request) provider.Request {

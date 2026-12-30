@@ -17,6 +17,16 @@ import (
 // provider. The upstream payload is returned unchanged so clients such as
 // pi-openai-usage can parse the same response they get from ChatGPT directly.
 func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
+	s.handleSubscriptionUsage(w, r, isCodexProviderType, "codex")
+}
+
+// handleOpenCodeGoUsage proxies the OpenCode Go subscription usage endpoint
+// through an opencode-go provider. The upstream payload is returned unchanged.
+func (s *Server) handleOpenCodeGoUsage(w http.ResponseWriter, r *http.Request) {
+	s.handleSubscriptionUsage(w, r, isOpenCodeGoProviderType, "opencode-go")
+}
+
+func (s *Server) handleSubscriptionUsage(w http.ResponseWriter, r *http.Request, matches func(config.ProviderConfig) bool, providerKind string) {
 	lr := logRecordFrom(r.Context())
 	if r.Method != http.MethodGet {
 		writeAPIError(w, lr, errMethodNotAllowed(http.MethodGet))
@@ -31,7 +41,7 @@ func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
 	}
 	logKey(lr, st.cfg, key)
 
-	providerName, resolveErr := resolveUsageProvider(st.cfg, r.URL.Query().Get("provider"))
+	providerName, resolveErr := resolveUsageProvider(st.cfg, r.URL.Query().Get("provider"), matches, providerKind)
 	if resolveErr != nil {
 		writeAPIError(w, lr, resolveErr)
 		return
@@ -96,13 +106,13 @@ func (s *Server) handleUsage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// resolveUsageProvider chooses the Codex provider that serves a usage request.
-// A single configured Codex provider is used automatically; when several are
-// configured, the caller must disambiguate with ?provider=<name>.
-func resolveUsageProvider(cfg *config.Config, requested string) (string, *apiError) {
+// resolveUsageProvider chooses the provider that serves a usage request. A
+// single configured provider of the requested kind is used automatically; when
+// several are configured, the caller must disambiguate with ?provider=<name>.
+func resolveUsageProvider(cfg *config.Config, requested string, matches func(config.ProviderConfig) bool, providerKind string) (string, *apiError) {
 	names := make([]string, 0, len(cfg.Providers))
 	for name, providerCfg := range cfg.Providers {
-		if isCodexProviderType(providerCfg) {
+		if matches(providerCfg) {
 			names = append(names, name)
 		}
 	}
@@ -110,21 +120,21 @@ func resolveUsageProvider(cfg *config.Config, requested string) (string, *apiErr
 
 	if requested = strings.TrimSpace(requested); requested != "" {
 		providerCfg, exists := cfg.Providers[requested]
-		if !exists || !isCodexProviderType(providerCfg) {
-			return "", errInvalidRequest(fmt.Sprintf("Provider %q is not a codex provider", requested))
+		if !exists || !matches(providerCfg) {
+			return "", errInvalidRequest(fmt.Sprintf("Provider %q is not a %s provider", requested, providerKind))
 		}
 		return requested, nil
 	}
 
 	switch len(names) {
 	case 0:
-		return "", errInvalidRequest("Usage is only available when a codex provider is configured")
+		return "", errInvalidRequest(fmt.Sprintf("Usage is only available when a %s provider is configured", providerKind))
 	case 1:
 		return names[0], nil
 	default:
 		return "", errInvalidRequest(fmt.Sprintf(
-			"More than one codex provider is configured (%s); specify ?provider=<name>",
-			strings.Join(names, ", "),
+			"More than one %s provider is configured (%s); specify ?provider=<name>",
+			providerKind, strings.Join(names, ", "),
 		))
 	}
 }
@@ -135,4 +145,12 @@ func isCodexProviderType(providerCfg config.ProviderConfig) bool {
 		providerType = providerCfg.Name
 	}
 	return providerType == "codex" || providerType == "chatgpt"
+}
+
+func isOpenCodeGoProviderType(providerCfg config.ProviderConfig) bool {
+	providerType := providerCfg.Type
+	if providerType == "" {
+		providerType = providerCfg.Name
+	}
+	return providerType == "opencode-go" || providerType == "opencode"
 }
