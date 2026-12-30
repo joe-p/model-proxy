@@ -2062,6 +2062,14 @@ func (p *fakeUsageProvider) Usage(context.Context) (*http.Response, error) {
 
 func newUsageTestProxy(t *testing.T, providers map[string]config.ProviderConfig, impls map[string]provider.Provider) *httptest.Server {
 	t.Helper()
+	return newUsageTestProxyWithModels(t, providers, nil, impls)
+}
+
+func newUsageTestProxyWithModels(t *testing.T, providers map[string]config.ProviderConfig, models map[string]config.ModelConfig, impls map[string]provider.Provider) *httptest.Server {
+	t.Helper()
+	if models == nil {
+		models = map[string]config.ModelConfig{}
+	}
 	cfg := &config.Config{
 		Server: config.ServerConfig{
 			Listen:            "127.0.0.1:0",
@@ -2073,7 +2081,7 @@ func newUsageTestProxy(t *testing.T, providers map[string]config.ProviderConfig,
 		Auth:      config.AuthConfig{Enabled: true},
 		Keys:      []config.VirtualKey{{Name: "test", Key: "test-key"}},
 		Providers: providers,
-		Models:    map[string]config.ModelConfig{},
+		Models:    models,
 	}
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	ts := httptest.NewServer(server.New(cfg, impls, logger, nil))
@@ -2234,6 +2242,71 @@ func TestOpenCodeGoUsageSelectsProvider(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusBadRequest {
 		t.Fatalf("wrong provider type status = %d, want 400", resp.StatusCode)
+	}
+}
+
+func TestUnifiedUsageRoutesByModel(t *testing.T) {
+	providers := map[string]config.ProviderConfig{
+		"go":  {Name: "go", Type: "opencode-go", BillingMode: "subscription"},
+		"gpt": {Name: "gpt", Type: "codex", BillingMode: "subscription"},
+		"api": {Name: "api", Type: "openai-compatible"},
+	}
+	models := map[string]config.ModelConfig{
+		"go-model":  {Alias: "go-model", Provider: "go", Upstream: "deepseek-v4.1-flash"},
+		"gpt-model": {Alias: "gpt-model", Provider: "gpt", Upstream: "gpt-5"},
+		"api-model": {Alias: "api-model", Provider: "api", Upstream: "gpt-4o-mini"},
+	}
+	impls := map[string]provider.Provider{
+		"go":  &fakeUsageProvider{name: "go", body: `{"usage":{"rolling":{"status":"ok","percent":30},"weekly":{"status":"rate-limited","percent":100}}}`},
+		"gpt": &fakeUsageProvider{name: "gpt", body: `{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":42}}}`},
+		"api": &fakeUsageProvider{name: "api", body: `{}`},
+	}
+	proxy := newUsageTestProxyWithModels(t, providers, models, impls)
+
+	resp := usageGet(t, proxy.URL+"/v1/usage?model=go-model", "")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status without key = %d, want 401", resp.StatusCode)
+	}
+
+	resp = usageGet(t, proxy.URL+"/v1/usage", "test-key")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("missing model status = %d, want 400", resp.StatusCode)
+	}
+
+	for _, tc := range []struct {
+		path string
+		want string
+	}{
+		{"/v1/usage?model=go-model", `{"type":"opencode","usage":{"rolling":{"status":"ok","percent":30},"weekly":{"status":"rate-limited","percent":100}}}`},
+		{"/usage?model=go-model", `{"type":"opencode","usage":{"rolling":{"status":"ok","percent":30},"weekly":{"status":"rate-limited","percent":100}}}`},
+		{"/v1/usage?model=gpt-model", `{"type":"openai","usage":{"plan_type":"plus","rate_limit":{"primary_window":{"used_percent":42}}}}`},
+	} {
+		resp = usageGet(t, proxy.URL+tc.path, "test-key")
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			t.Fatalf("%s read body: %v", tc.path, err)
+		}
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("%s status = %d, want 200: %s", tc.path, resp.StatusCode, body)
+		}
+		if got := strings.TrimSpace(string(body)); got != tc.want {
+			t.Fatalf("%s body = %s, want %s", tc.path, got, tc.want)
+		}
+	}
+
+	resp = usageGet(t, proxy.URL+"/v1/usage?model=api-model", "test-key")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("unsupported provider status = %d, want 400", resp.StatusCode)
+	}
+
+	resp = usageGet(t, proxy.URL+"/v1/usage?model=missing", "test-key")
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown model status = %d, want 404", resp.StatusCode)
 	}
 }
 

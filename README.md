@@ -23,6 +23,9 @@ proxying at `/claude_sub/`.
   the configured `codex` provider and returned unchanged.
 - `GET /inference/go/v1/usage` for OpenCode Go subscription usage, forwarded
   through the configured `opencode-go` provider and returned unchanged.
+- `GET /v1/usage?model=<alias>` unified usage endpoint that selects the
+  provider usage endpoint from the model's provider and returns
+  `{"type":"openai"|"opencode","usage":...}`.
 - `/claude_sub/*` transparent Anthropic Messages API proxy for Claude Code
   subscription logins, with usage and API-equivalent cost logging.
 - `GET /v1/models` backed by a strict alias registry, optionally merged with
@@ -530,6 +533,39 @@ the upstream Go key comes from the provider configuration. With one
 curl http://127.0.0.1:8080/inference/go/v1/usage \
   -H "Authorization: Bearer $PROXY_KEY_LAPTOP"
 ```
+
+### Unified usage
+
+`GET /v1/usage?model=<model>` selects the subscription usage endpoint from the
+model's provider. Configured model aliases and passthrough model ids work the
+same way as on inference routes, including virtual-key model policies.
+
+- `codex` / `chatgpt` providers return `type: "openai"`; `usage` is ChatGPT's
+  usage payload.
+- `opencode-go` / `opencode` providers return `type: "opencode"`; `usage` is
+  the value of OpenCode Go's top-level `usage` field (`rolling`, `weekly`, and
+  `monthly` meters).
+
+The endpoint authenticates with the normal virtual key. `GET /usage` is an
+alias.
+
+```sh
+curl 'http://127.0.0.1:8080/v1/usage?model=go' \
+  -H "Authorization: Bearer $PROXY_KEY_LAPTOP"
+```
+
+```json
+{
+  "type": "opencode",
+  "usage": {
+    "rolling": { "status": "ok", "percent": 30, "resetsAt": "2026-11-21T15:00:00.000Z" },
+    "weekly": { "status": "rate-limited", "percent": 100, "resetsAt": "2026-11-23T00:00:00.000Z" },
+    "monthly": { "status": "ok", "percent": 50, "resetsAt": "2026-12-01T00:00:00.000Z" }
+  }
+}
+```
+
+Providers without a usage endpoint return `400`; unknown models return `404`.
 
 ### Claude subscription proxy
 

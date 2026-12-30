@@ -239,6 +239,10 @@ func New(cfg *config.Config, providers map[string]provider.Provider, logger *slo
 	// opencode-go provider.
 	s.mux.HandleFunc("/inference/go/v1/usage", s.handleOpenCodeGoUsage)
 	s.mux.HandleFunc("/opencode-go/usage", s.handleOpenCodeGoUsage)
+	// Unified usage selects the provider usage endpoint from ?model=<alias>
+	// and wraps the payload as {"type":"openai"|"opencode","usage":...}.
+	s.mux.HandleFunc("/v1/usage", s.handleUnifiedUsage)
+	s.mux.HandleFunc("/usage", s.handleUnifiedUsage)
 	// Claude Code points ANTHROPIC_BASE_URL at /claude_sub/ and sends its own
 	// subscription OAuth token in Authorization.
 	s.mux.HandleFunc("/claude_sub", s.handleClaudeSub)
