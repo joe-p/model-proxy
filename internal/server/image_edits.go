@@ -214,6 +214,7 @@ func sendMultipartImageEdit(r *http.Request, lr *requestLog, prov provider.Provi
 		Accept:        r.Header.Get("Accept"),
 		RequestID:     lr.requestID,
 		Query:         r.URL.RawQuery,
+		SessionID:     r.Header.Get(opencodeSessionHeader),
 	})
 }
 
@@ -285,6 +286,7 @@ func sendJSONImageEdit(r *http.Request, lr *requestLog, prov provider.Provider, 
 		Accept:        r.Header.Get("Accept"),
 		RequestID:     lr.requestID,
 		Query:         r.URL.RawQuery,
+		SessionID:     r.Header.Get(opencodeSessionHeader),
 	})
 }
 

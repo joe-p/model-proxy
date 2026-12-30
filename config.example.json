@@ -89,7 +89,8 @@
   // Provider keys are local names. "type" selects the implementation and may
   // be omitted when it matches the provider name. Supported types are
   // "openrouter", "openai-compatible" (aliases: "openai", "phala",
-  // "private-ai-gateway"), and "codex" (alias: "chatgpt").
+  // "private-ai-gateway"), "opencode-go" (alias: "opencode"), and "codex"
+  // (alias: "chatgpt").
   "providers": {
     "openrouter": {
       "type": "openrouter",
@@ -144,6 +145,18 @@
         }
       }
     },
+
+    // OpenCode Go subscription. base_url defaults to
+    // https://opencode.ai/inference/go/openai/v1, api_key_env defaults to
+    // OPENCODE_API_KEY, and billing_mode defaults to "subscription". The
+    // provider sends a stable x-opencode-session header on every inference
+    // request, forwarding a client-supplied value or deriving one from the
+    // start of the conversation.
+    //
+    // "opencode-go": {
+    //   "type": "opencode-go",
+    //   "api_key_env": "OPENCODE_API_KEY"
+    // },
 
     // ChatGPT/Codex subscription credentials from the OpenAI Codex CLI.
     // Reads <auth_dir>/auth.json and refreshes expired access tokens. Without

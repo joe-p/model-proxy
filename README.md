@@ -38,6 +38,8 @@ proxying at `/claude_sub/`.
 - Provider-agnostic interface with an OpenRouter implementation and a generic
   OpenAI-compatible implementation.
 - Codex CLI OAuth credentials with automatic access-token refresh.
+- OpenCode Go subscription provider (`opencode-go`) with session-affine
+  `x-opencode-session` forwarding/derivation.
 - Transparent upstream response bodies and SSE streams.
 - OpenAI-shaped errors for proxy-generated failures; upstream errors pass through.
 - OpenRouter-compatible usage normalization for non-OpenRouter providers.
@@ -185,7 +187,8 @@ attribution headers, and a Private AI Gateway provider with ACI constraints.
   // Provider keys are local names. "type" selects the implementation and may
   // be omitted when it matches the provider name. Supported types are
   // "openrouter", "openai-compatible" (aliases: "openai", "phala",
-  // "private-ai-gateway"), and "codex" (alias: "chatgpt").
+  // "private-ai-gateway"), "opencode-go" (alias: "opencode"), and "codex"
+  // (alias: "chatgpt").
   "providers": {
     "openrouter": {
       "type": "openrouter",
@@ -320,12 +323,14 @@ Rules:
 - For `codex` providers, `auth_dir` defaults to `$CODEX_HOME` or `~/.codex`.
   `auth_dir` is rejected for other provider types.
 - `billing_mode` is an optional per-provider log label. It defaults to
-  `subscription` for `codex` providers and is omitted for others.
+  `subscription` for `codex` and `opencode-go` providers and is omitted for
+  others.
 - `pricing` is optional. When configured, the models.dev catalog is cached on
   disk and refreshed every `refresh_interval` (default `24h`). Omit it to
   disable estimates.
 - `pricing_provider` selects the models.dev provider namespace. It defaults to
-  `openai` for `codex` providers and is otherwise unset.
+  `openai` for `codex` providers, `opencode-go` for `opencode-go` providers,
+  and is otherwise unset.
 - A model may set an explicit `pricing` block to override the catalog.
 - `enable_claude_subscription` is a single boolean; there is no Claude provider
   to configure. It always uses `https://api.anthropic.com`, subscription
@@ -343,6 +348,12 @@ used. Supported types are:
   Completions API, including Private AI Gateway, vLLM, and similar servers.
   `openai`, `phala`, and `private-ai-gateway` are accepted aliases for this
   type.
+- `opencode-go` (alias `opencode`): OpenAI-compatible transport for an
+  OpenCode Go subscription. `base_url` defaults to
+  `https://opencode.ai/inference/go/openai/v1`, `api_key_env` defaults to
+  `OPENCODE_API_KEY`, `billing_mode` defaults to `subscription`, and
+  `pricing_provider` defaults to `opencode-go`. See
+  [OpenCode Go](#opencode-go).
 - `codex` (alias `chatgpt`): Responses API transport authenticated with OpenAI
   Codex CLI OAuth credentials. Chat Completions requests are bridged to the
   Responses API. See [Codex auth](#codex-auth).
@@ -472,6 +483,39 @@ curl http://127.0.0.1:8080/backend-api/wham/usage?provider=codex \
 The upstream usage URL is derived from the provider's `base_url`; for a typical
 `https://chatgpt.com/backend-api/codex` base URL, the upstream endpoint is
 `https://chatgpt.com/backend-api/wham/usage`.
+
+### OpenCode Go
+
+The `opencode-go` provider (alias `opencode`) targets an OpenCode Go
+subscription. Only a provider entry and aliases are required; the base URL,
+credential environment variable, billing mode, and pricing namespace have
+defaults:
+
+```jsonc
+"opencode-go": {
+  "type": "opencode-go"
+},
+"go": {
+  "provider": "opencode-go",
+  "upstream": "deepseek-v4.1-flash"
+}
+```
+
+OpenCode Go requires a stable `x-opencode-session` header on every inference
+request. The provider forwards a client-supplied `X-Opencode-Session` header
+when present; otherwise it derives `ses_<hash>` from the upstream model and the
+start of the conversation (the system/instructions fields plus messages up to
+and including the first user message). Later turns therefore keep the same
+session while a different conversation gets a different one. Requests also send
+`User-Agent: model-proxy` by default; override it with the provider `headers`
+map if needed.
+
+Chat Completions, Responses, and model discovery use the
+`<base_url>` OpenAI-compatible routes, so the provider works with configured
+aliases and `passthrough_models`. With a pricing catalog, the `opencode-go`
+models.dev namespace supplies metadata and API-equivalent estimates. Because Go
+is a subscription, its models are listed without per-token prices unless
+`billing_mode` is overridden.
 
 ### Claude subscription proxy
 
@@ -666,9 +710,10 @@ These are request-body fields, not HTTP headers. OpenRouter reads
   `{"error":{"message","code":<int>,"type","metadata":{"proxy_code"}}}` and
   upstream failures are rewritten into the same envelope with
   `metadata.provider_name`.
-- Client headers forwarded upstream are limited to `Content-Type`, `Accept`, and
-  a sanitized `X-Request-ID`. The proxy sets `Authorization`,
-  `Content-Type: application/json`, and optional attribution headers.
+- Client headers forwarded upstream are limited to `Content-Type`, `Accept`,
+  a sanitized `X-Request-ID`, and `X-Opencode-Session` for `opencode-go`
+  providers. The proxy sets `Authorization`, `Content-Type: application/json`,
+  and optional attribution headers.
 - Upstream response headers are copied except hop-by-hop headers,
   `Content-Length`, `Set-Cookie`, and proxy-owned headers.
 - Automatic transport compression is disabled so response bytes are never
@@ -888,7 +933,7 @@ successful fetch. A reload rebuilds the pricing loop along with the rest of the
 configuration.
 
 Provider-to-catalog mapping uses `pricing_provider`, which defaults to `openai`
-for `codex` providers:
+for `codex` providers and `opencode-go` for `opencode-go` providers:
 
 ```jsonc
 "codex": {

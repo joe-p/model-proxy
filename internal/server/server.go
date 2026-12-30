@@ -291,7 +291,7 @@ func applyCORSHeaders(header http.Header) {
 	header.Set("Access-Control-Allow-Origin", "*")
 	header.Set("Access-Control-Expose-Headers", "X-Request-ID, X-Model-Proxy-Alias, X-Model-Proxy-Upstream")
 	header.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	header.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, X-Request-ID, HTTP-Referer, X-Title, X-Model-Proxy-Key, Anthropic-Version, Anthropic-Beta, X-Api-Key")
+	header.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, X-Request-ID, X-Opencode-Session, HTTP-Referer, X-Title, X-Model-Proxy-Key, Anthropic-Version, Anthropic-Beta, X-Api-Key")
 	header.Set("Access-Control-Max-Age", "600")
 }
 

@@ -169,6 +169,7 @@ func (s *Server) handleChatCompletions(w http.ResponseWriter, r *http.Request) {
 		Accept:        r.Header.Get("Accept"),
 		RequestID:     lr.requestID,
 		Query:         r.URL.RawQuery,
+		SessionID:     r.Header.Get(opencodeSessionHeader),
 	})
 	if err != nil {
 		if r.Context().Err() != nil {

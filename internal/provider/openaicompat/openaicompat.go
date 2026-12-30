@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -262,6 +264,12 @@ func (p *Provider) do(ctx context.Context, path string, req provider.Request) (*
 			httpReq.Header.Set(key, value)
 		}
 	}
+	for key, value := range req.Headers {
+		if key == "" || value == "" {
+			continue
+		}
+		httpReq.Header.Set(key, value)
+	}
 
 	resp, err := p.client.Do(httpReq)
 	if err != nil {
@@ -465,6 +473,23 @@ type rawModelEntry struct {
 	Reasoning           json.RawMessage `json:"reasoning"`
 	ToolUse             *bool           `json:"tool_use"`
 	SupportedParameters []string        `json:"supported_parameters"`
+	Limit               *struct {
+		Context int64 `json:"context"`
+		Output  int64 `json:"output"`
+	} `json:"limit"`
+	Modalities *struct {
+		Input  []string `json:"input"`
+		Output []string `json:"output"`
+	} `json:"modalities"`
+	Capabilities *struct {
+		Tools *struct {
+			Supported bool `json:"supported"`
+		} `json:"tools"`
+		Reasoning *struct {
+			Supported bool `json:"supported"`
+		} `json:"reasoning"`
+	} `json:"capabilities"`
+	Cost *openCodeCostBlock `json:"cost"`
 }
 
 func parseModelEntries(body []byte) ([]provider.ModelEntry, error) {
@@ -507,6 +532,31 @@ func parseModelEntries(body []byte) ([]provider.ModelEntry, error) {
 			entry.InputModalities = raw.Architecture.InputModalities
 			entry.OutputModalities = raw.Architecture.OutputModalities
 		}
+		if raw.Limit != nil {
+			if entry.ContextLength <= 0 {
+				entry.ContextLength = raw.Limit.Context
+			}
+			if entry.MaxOutputTokens <= 0 {
+				entry.MaxOutputTokens = raw.Limit.Output
+			}
+		}
+		if raw.Modalities != nil {
+			if len(entry.InputModalities) == 0 {
+				entry.InputModalities = raw.Modalities.Input
+			}
+			if len(entry.OutputModalities) == 0 {
+				entry.OutputModalities = raw.Modalities.Output
+			}
+		}
+		if raw.Capabilities != nil {
+			if raw.Capabilities.Reasoning != nil && raw.Capabilities.Reasoning.Supported {
+				entry.Reasoning = true
+			}
+			if entry.ToolUse == nil && raw.Capabilities.Tools != nil {
+				supported := raw.Capabilities.Tools.Supported
+				entry.ToolUse = &supported
+			}
+		}
 		if raw.Pricing != nil {
 			prompt := rawPricingValue(raw.Pricing.Prompt)
 			completion := rawPricingValue(raw.Pricing.Completion)
@@ -517,6 +567,9 @@ func parseModelEntries(body []byte) ([]provider.ModelEntry, error) {
 					InputCacheRead: rawPricingValue(raw.Pricing.InputCacheRead),
 				}
 			}
+		}
+		if entry.Pricing == nil {
+			entry.Pricing = openCodeModelPricing(raw.Cost)
 		}
 		entries = append(entries, entry)
 	}
@@ -542,6 +595,77 @@ func rawPricingValue(raw json.RawMessage) string {
 		return number.String()
 	}
 	return ""
+}
+
+// openCodeCostBlock is the cost object in OpenCode's model listing, in USD
+// per million tokens.
+type openCodeCostBlock struct {
+	Text *struct {
+		Input *struct {
+			Price json.RawMessage `json:"price"`
+			Cache *struct {
+				Read json.RawMessage `json:"read"`
+			} `json:"cache"`
+		} `json:"input"`
+		Output *struct {
+			Price json.RawMessage `json:"price"`
+		} `json:"output"`
+	} `json:"text"`
+}
+
+// openCodeModelPricing converts OpenCode's model-list cost block into the
+// per-token strings the proxy uses for OpenRouter-shaped metadata.
+func openCodeModelPricing(cost *openCodeCostBlock) *provider.ModelPricing {
+	if cost == nil || cost.Text == nil {
+		return nil
+	}
+	var prompt, completion, cached string
+	if cost.Text.Input != nil {
+		prompt = perMillionToPerToken(cost.Text.Input.Price)
+		if cost.Text.Input.Cache != nil {
+			cached = perMillionToPerToken(cost.Text.Input.Cache.Read)
+		}
+	}
+	if cost.Text.Output != nil {
+		completion = perMillionToPerToken(cost.Text.Output.Price)
+	}
+	if prompt == "" && completion == "" {
+		return nil
+	}
+	return &provider.ModelPricing{
+		Prompt:         prompt,
+		Completion:     completion,
+		InputCacheRead: cached,
+	}
+}
+
+func perMillionToPerToken(raw json.RawMessage) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	value, ok := numericValue(raw)
+	if !ok || value < 0 || math.IsNaN(value) || math.IsInf(value, 0) {
+		return ""
+	}
+	converted := math.Round(value/1_000_000*1e12) / 1e12
+	if converted == 0 {
+		return "0"
+	}
+	return strconv.FormatFloat(converted, 'f', -1, 64)
+}
+
+func numericValue(raw json.RawMessage) (float64, bool) {
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		value, err := strconv.ParseFloat(strings.TrimSpace(text), 64)
+		return value, err == nil
+	}
+	var number json.Number
+	if err := json.Unmarshal(raw, &number); err == nil {
+		value, err := strconv.ParseFloat(number.String(), 64)
+		return value, err == nil
+	}
+	return 0, false
 }
 
 func parseReasoning(raw json.RawMessage) bool {

@@ -6,7 +6,12 @@ import (
 	"net/http"
 )
 
-const requestIDHeader = "X-Request-ID"
+const (
+	requestIDHeader = "X-Request-ID"
+	// opencodeSessionHeader carries a client-supplied conversation id for
+	// providers such as OpenCode Go that route by session.
+	opencodeSessionHeader = "X-Opencode-Session"
+)
 
 func requestIDFrom(r *http.Request) string {
 	if id := sanitizeRequestID(r.Header.Get(requestIDHeader)); id != "" {

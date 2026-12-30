@@ -115,18 +115,26 @@ func resolve(envPath, configDir string, raw rawConfig, dotenv map[string]string)
 			providerType = name
 		}
 		codexProvider := isCodexProvider(providerType)
+		openCodeGoProvider := isOpenCodeGoProvider(providerType)
 
 		if rawProvider.AuthDir != "" && !codexProvider {
 			return nil, fmt.Errorf("provider %q: auth_dir is only supported for codex providers", name)
 		}
 
-		baseURL, err := validateBaseURL(rawProvider.BaseURL)
+		baseURLValue := rawProvider.BaseURL
+		if strings.TrimSpace(baseURLValue) == "" && openCodeGoProvider {
+			baseURLValue = defaultOpenCodeGoBaseURL
+		}
+		baseURL, err := validateBaseURL(baseURLValue)
 		if err != nil {
 			return nil, fmt.Errorf("provider %q: %w", name, err)
 		}
 
 		apiKey := ""
 		apiKeyEnv := strings.TrimSpace(rawProvider.APIKeyEnv)
+		if apiKeyEnv == "" && openCodeGoProvider {
+			apiKeyEnv = "OPENCODE_API_KEY"
+		}
 		if apiKeyEnv != "" {
 			var ok bool
 			apiKey, ok = lookupEnv(dotenv, apiKeyEnv)
@@ -149,7 +157,7 @@ func resolve(envPath, configDir string, raw rawConfig, dotenv map[string]string)
 		}
 
 		billingMode := strings.TrimSpace(rawProvider.BillingMode)
-		if billingMode == "" && codexProvider {
+		if billingMode == "" && (codexProvider || openCodeGoProvider) {
 			billingMode = "subscription"
 		}
 		if err := validateLogValue(billingMode, fmt.Sprintf("provider %q billing_mode", name)); err != nil {
@@ -161,6 +169,8 @@ func resolve(envPath, configDir string, raw rawConfig, dotenv map[string]string)
 			switch {
 			case codexProvider:
 				pricingProvider = "openai"
+			case openCodeGoProvider:
+				pricingProvider = "opencode-go"
 			case providerType == "openrouter":
 				// models.dev indexes OpenRouter's own catalog under "openrouter".
 				pricingProvider = "openrouter"
@@ -456,6 +466,12 @@ func resolveAccessSink(raw *rawAccessSink) (AccessSinkConfig, error) {
 func isCodexProvider(providerType string) bool {
 	return providerType == "codex" || providerType == "chatgpt"
 }
+
+func isOpenCodeGoProvider(providerType string) bool {
+	return providerType == "opencode-go" || providerType == "opencode"
+}
+
+const defaultOpenCodeGoBaseURL = "https://opencode.ai/inference/go/openai/v1"
 
 const (
 	defaultPricingURL     = "https://models.dev/api.json"

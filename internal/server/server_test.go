@@ -19,6 +19,7 @@ import (
 	"github.com/joe-p/model-proxy/internal/pricing"
 	"github.com/joe-p/model-proxy/internal/provider"
 	"github.com/joe-p/model-proxy/internal/provider/openai"
+	"github.com/joe-p/model-proxy/internal/provider/opencodego"
 	"github.com/joe-p/model-proxy/internal/provider/openrouter"
 	"github.com/joe-p/model-proxy/internal/server"
 )
@@ -116,6 +117,16 @@ func newTestProxyWithPricing(t *testing.T, upstreamURL, providerType string, twe
 		)
 	case "openai-compatible":
 		p, err = openai.New(
+			providerCfg.Name,
+			providerCfg.BaseURL,
+			providerCfg.APIKey,
+			providerCfg.DialTimeout,
+			providerCfg.ResponseHeaderTimeout,
+			providerCfg.ImagesPath,
+			providerCfg.Headers,
+		)
+	case "opencode-go", "opencode":
+		p, err = opencodego.New(
 			providerCfg.Name,
 			providerCfg.BaseURL,
 			providerCfg.APIKey,

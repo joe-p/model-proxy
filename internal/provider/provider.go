@@ -18,6 +18,12 @@ type Request struct {
 	Accept      string
 	RequestID   string
 	Query       string
+	// SessionID is a client-supplied conversation identifier for providers that
+	// route by session, such as OpenCode Go.
+	SessionID string
+	// Headers are additional upstream headers computed per request. They are
+	// applied after any configured provider headers.
+	Headers map[string]string
 }
 
 // ProxyRequest is a request forwarded to an upstream API without translation.

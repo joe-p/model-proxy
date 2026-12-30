@@ -63,6 +63,32 @@ func TestBuildProvidersSupportsCodex(t *testing.T) {
 	}
 }
 
+func TestBuildProvidersSupportsOpenCodeGo(t *testing.T) {
+	cfg := &config.Config{
+		Providers: map[string]config.ProviderConfig{
+			"opencode-go": {
+				Name:                  "opencode-go",
+				Type:                  "opencode-go",
+				BaseURL:               "https://opencode.ai/inference/go/openai/v1",
+				APIKey:                "key",
+				DialTimeout:           time.Second,
+				ResponseHeaderTimeout: time.Second,
+			},
+		},
+		Models: map[string]config.ModelConfig{
+			"go": {Alias: "go", Provider: "opencode-go", Upstream: "deepseek-v4.1-flash"},
+		},
+	}
+
+	providers, err := buildProviders(cfg)
+	if err != nil {
+		t.Fatalf("buildProviders: %v", err)
+	}
+	if got := providers["opencode-go"].Name(); got != "opencode-go" {
+		t.Fatalf("provider name = %q", got)
+	}
+}
+
 func TestBuildProvidersRejectsUnknownType(t *testing.T) {
 	cfg := &config.Config{
 		Providers: map[string]config.ProviderConfig{
