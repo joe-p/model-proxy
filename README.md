@@ -23,9 +23,11 @@ proxying at `/claude_sub/`.
   the configured `codex` provider and returned unchanged.
 - `GET /inference/go/v1/usage` for OpenCode Go subscription usage, forwarded
   through the configured `opencode-go` provider and returned unchanged.
+- `GET /omp-pass/usage` for omp pass (Stencil Cloud) subscription usage,
+  forwarded through the configured `omp-pass` provider and returned unchanged.
 - `GET /v1/usage?model=<alias>` unified usage endpoint that selects the
   provider usage endpoint from the model's provider and returns
-  `{"type":"openai"|"opencode","usage":...}`.
+  `{"type":"openai"|"opencode"|"omp","usage":...}`.
 - `/claude_sub/*` transparent Anthropic Messages API proxy for Claude Code
   subscription logins, with usage and API-equivalent cost logging.
 - `GET /v1/models` backed by a strict alias registry, optionally merged with
@@ -45,6 +47,8 @@ proxying at `/claude_sub/`.
 - Codex CLI OAuth credentials with automatic access-token refresh.
 - OpenCode Go subscription provider (`opencode-go`) with session-affine
   `x-opencode-session` forwarding/derivation.
+- omp pass (Stencil Cloud) subscription provider (`omp-pass`) with roster model
+  discovery and usage passthrough.
 - Transparent upstream response bodies and SSE streams.
 - OpenAI-shaped errors for proxy-generated failures; upstream errors pass through.
 - OpenRouter-compatible usage normalization for non-OpenRouter providers.
@@ -192,8 +196,8 @@ attribution headers, and a Private AI Gateway provider with ACI constraints.
   // Provider keys are local names. "type" selects the implementation and may
   // be omitted when it matches the provider name. Supported types are
   // "openrouter", "openai-compatible" (aliases: "openai", "phala",
-  // "private-ai-gateway"), "opencode-go" (alias: "opencode"), and "codex"
-  // (alias: "chatgpt").
+  // "private-ai-gateway"), "opencode-go" (alias: "opencode"), "omp-pass"
+  // (aliases: "omp", "stencil"), and "codex" (alias: "chatgpt").
   "providers": {
     "openrouter": {
       "type": "openrouter",
@@ -328,8 +332,8 @@ Rules:
 - For `codex` providers, `auth_dir` defaults to `$CODEX_HOME` or `~/.codex`.
   `auth_dir` is rejected for other provider types.
 - `billing_mode` is an optional per-provider log label. It defaults to
-  `subscription` for `codex` and `opencode-go` providers and is omitted for
-  others.
+  `subscription` for `codex`, `opencode-go`, and `omp-pass` providers and is
+  omitted for others.
 - `pricing` is optional. When configured, the models.dev catalog is cached on
   disk and refreshed every `refresh_interval` (default `24h`). Omit it to
   disable estimates.
@@ -359,6 +363,11 @@ used. Supported types are:
   `OPENCODE_API_KEY`, `billing_mode` defaults to `subscription`, and
   `pricing_provider` defaults to `opencode-go`. See
   [OpenCode Go](#opencode-go).
+- `omp-pass` (aliases `omp`, `stencil`): OpenAI-compatible transport for an
+  omp pass (Stencil Cloud) subscription. `base_url` defaults to
+  `https://cloud.stencil.so/v1`, `api_key_env` defaults to `STENCIL_API_KEY`
+  (a personal `sk-omp-...` key), and `billing_mode` defaults to `subscription`.
+  See [omp pass](#omp-pass).
 - `codex` (alias `chatgpt`): Responses API transport authenticated with OpenAI
   Codex CLI OAuth credentials. Chat Completions requests are bridged to the
   Responses API. See [Codex auth](#codex-auth).
@@ -534,6 +543,44 @@ curl http://127.0.0.1:8080/inference/go/v1/usage \
   -H "Authorization: Bearer $PROXY_KEY_LAPTOP"
 ```
 
+### omp pass
+
+The `omp-pass` provider (aliases `omp` and `stencil`) targets an omp pass
+subscription served by Stencil Cloud. Only a provider entry and aliases are
+required; the base URL, credential environment variable, and billing mode have
+defaults:
+
+```jsonc
+"omp-pass": {
+  "type": "omp-pass"
+},
+"omp": {
+  "provider": "omp-pass",
+  "upstream": "deepseek/deepseek-v4.1-flash"
+}
+```
+
+`api_key_env` resolves a personal `sk-omp-...` key from `STENCIL_API_KEY` by
+default. Chat Completions, Responses, and model discovery use the
+`<base_url>` OpenAI-compatible routes, so the provider works with configured
+aliases and `passthrough_models`. The Stencil Cloud roster's context window,
+capabilities, output cap, and list prices are read when discovered models are
+listed, and unavailable models are hidden. The provider sends
+`X-Stencil-Client: model-proxy` and `User-Agent: model-proxy` by default;
+override them with the provider `headers` map if needed.
+
+`GET /omp-pass/usage` forwards the pass's subscription usage payload (plan,
+5-hour and weekly windows, and banked reset credits) through the configured
+`omp-pass` provider. The caller authenticates with a model-proxy virtual key;
+the upstream Stencil credential comes from the provider configuration. With one
+`omp-pass` provider it is selected automatically; with several, pass
+`?provider=<name>`. `GET /omp/usage` and `GET /stencil/usage` are aliases.
+
+```sh
+curl http://127.0.0.1:8080/omp-pass/usage \
+  -H "Authorization: Bearer $PROXY_KEY_LAPTOP"
+```
+
 ### Unified usage
 
 `GET /v1/usage?model=<model>` selects the subscription usage endpoint from the
@@ -545,6 +592,9 @@ same way as on inference routes, including virtual-key model policies.
 - `opencode-go` / `opencode` providers return `type: "opencode"`; `usage` is
   the value of OpenCode Go's top-level `usage` field (`rolling`, `weekly`, and
   `monthly` meters).
+- `omp-pass` / `omp` / `stencil` providers return `type: "omp"`; `usage` is the
+  raw Stencil Cloud usage payload (`plan`, `windows.rolling5h`,
+  `windows.weekly7d`, and `resets`).
 
 The endpoint authenticates with the normal virtual key. `GET /usage` is an
 alias.

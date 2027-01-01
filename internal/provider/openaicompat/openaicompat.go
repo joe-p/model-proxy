@@ -457,6 +457,8 @@ type rawModelEntry struct {
 	ID            string `json:"id"`
 	Slug          string `json:"slug"`
 	ContextLength int64  `json:"context_length"`
+	ContextWindow int64  `json:"contextWindow"`
+	Available     *bool  `json:"available"`
 	Architecture  *struct {
 		InputModalities  []string `json:"input_modalities"`
 		OutputModalities []string `json:"output_modalities"`
@@ -470,10 +472,19 @@ type rawModelEntry struct {
 		Completion     json.RawMessage `json:"completion"`
 		InputCacheRead json.RawMessage `json:"input_cache_read"`
 	} `json:"pricing"`
+	// ListPrice is Stencil Cloud's roster pricing, in USD per million tokens.
+	ListPrice *struct {
+		Input     json.RawMessage `json:"input"`
+		Output    json.RawMessage `json:"output"`
+		CacheRead json.RawMessage `json:"cacheRead"`
+	} `json:"listPrice"`
 	Reasoning           json.RawMessage `json:"reasoning"`
 	ToolUse             *bool           `json:"tool_use"`
 	SupportedParameters []string        `json:"supported_parameters"`
-	Limit               *struct {
+	// Capabilities is either OpenCode's capability object or Stencil Cloud's
+	// string array such as ["streaming", "tools", "reasoning", "vision"].
+	Capabilities json.RawMessage `json:"capabilities"`
+	Limit        *struct {
 		Context int64 `json:"context"`
 		Output  int64 `json:"output"`
 	} `json:"limit"`
@@ -481,15 +492,12 @@ type rawModelEntry struct {
 		Input  []string `json:"input"`
 		Output []string `json:"output"`
 	} `json:"modalities"`
-	Capabilities *struct {
-		Tools *struct {
-			Supported bool `json:"supported"`
-		} `json:"tools"`
-		Reasoning *struct {
-			Supported bool `json:"supported"`
-		} `json:"reasoning"`
-	} `json:"capabilities"`
-	Cost *openCodeCostBlock `json:"cost"`
+	MaxTokens       int64              `json:"maxTokens"`
+	MaxOutputTokens int64              `json:"maxOutputTokens"`
+	OutputTokens    int64              `json:"outputTokens"`
+	MaxTokensSnake  int64              `json:"max_tokens"`
+	MaxOutputSnake  int64              `json:"max_output_tokens"`
+	Cost            *openCodeCostBlock `json:"cost"`
 }
 
 func parseModelEntries(body []byte) ([]provider.ModelEntry, error) {
@@ -511,16 +519,25 @@ func parseModelEntries(body []byte) ([]provider.ModelEntry, error) {
 		if id == "" {
 			return
 		}
+		// Stencil Cloud marks models the plan cannot currently use; hide them
+		// from discovery just like unavailable upstream models.
+		if raw.Available != nil && !*raw.Available {
+			return
+		}
 		if _, exists := seen[id]; exists {
 			return
 		}
 		seen[id] = struct{}{}
+		caps := parseModelCapabilities(raw.Capabilities)
 		entry := provider.ModelEntry{
 			ID:                  id,
 			ContextLength:       raw.ContextLength,
 			Reasoning:           parseReasoning(raw.Reasoning),
 			ToolUse:             raw.ToolUse,
 			SupportedParameters: raw.SupportedParameters,
+		}
+		if entry.ContextLength <= 0 && raw.ContextWindow > 0 {
+			entry.ContextLength = raw.ContextWindow
 		}
 		if entry.ContextLength <= 0 && raw.TopProvider != nil {
 			entry.ContextLength = raw.TopProvider.ContextLength
@@ -540,6 +557,20 @@ func parseModelEntries(body []byte) ([]provider.ModelEntry, error) {
 				entry.MaxOutputTokens = raw.Limit.Output
 			}
 		}
+		if entry.MaxOutputTokens <= 0 {
+			for _, value := range []int64{
+				raw.MaxTokens,
+				raw.MaxOutputTokens,
+				raw.OutputTokens,
+				raw.MaxTokensSnake,
+				raw.MaxOutputSnake,
+			} {
+				if value > 0 {
+					entry.MaxOutputTokens = value
+					break
+				}
+			}
+		}
 		if raw.Modalities != nil {
 			if len(entry.InputModalities) == 0 {
 				entry.InputModalities = raw.Modalities.Input
@@ -548,14 +579,35 @@ func parseModelEntries(body []byte) ([]provider.ModelEntry, error) {
 				entry.OutputModalities = raw.Modalities.Output
 			}
 		}
-		if raw.Capabilities != nil {
-			if raw.Capabilities.Reasoning != nil && raw.Capabilities.Reasoning.Supported {
+		if caps.object {
+			if caps.reasoning {
 				entry.Reasoning = true
 			}
-			if entry.ToolUse == nil && raw.Capabilities.Tools != nil {
-				supported := raw.Capabilities.Tools.Supported
+			if entry.ToolUse == nil && caps.tools != nil {
+				entry.ToolUse = caps.tools
+			}
+		} else if caps.list {
+			if caps.reasoning {
+				entry.Reasoning = true
+			}
+			if entry.ToolUse == nil {
+				supported := caps.hasTools
 				entry.ToolUse = &supported
 			}
+			if len(entry.InputModalities) == 0 {
+				entry.InputModalities = []string{"text"}
+				if caps.hasVision {
+					entry.InputModalities = append(entry.InputModalities, "image")
+				}
+				if caps.hasAudio {
+					entry.InputModalities = append(entry.InputModalities, "audio")
+				}
+			}
+			if len(entry.OutputModalities) == 0 {
+				entry.OutputModalities = []string{"text"}
+			}
+		} else if caps.reasoning {
+			entry.Reasoning = true
 		}
 		if raw.Pricing != nil {
 			prompt := rawPricingValue(raw.Pricing.Prompt)
@@ -571,6 +623,17 @@ func parseModelEntries(body []byte) ([]provider.ModelEntry, error) {
 		if entry.Pricing == nil {
 			entry.Pricing = openCodeModelPricing(raw.Cost)
 		}
+		if entry.Pricing == nil && raw.ListPrice != nil {
+			prompt := perMillionToPerToken(raw.ListPrice.Input)
+			completion := perMillionToPerToken(raw.ListPrice.Output)
+			if prompt != "" || completion != "" {
+				entry.Pricing = &provider.ModelPricing{
+					Prompt:         prompt,
+					Completion:     completion,
+					InputCacheRead: perMillionToPerToken(raw.ListPrice.CacheRead),
+				}
+			}
+		}
 		entries = append(entries, entry)
 	}
 	for _, raw := range payload.Data {
@@ -580,6 +643,63 @@ func parseModelEntries(body []byte) ([]provider.ModelEntry, error) {
 		add(raw)
 	}
 	return entries, nil
+}
+
+type parsedCapabilities struct {
+	object    bool
+	list      bool
+	tools     *bool
+	hasTools  bool
+	reasoning bool
+	hasVision bool
+	hasAudio  bool
+}
+
+func parseModelCapabilities(raw json.RawMessage) parsedCapabilities {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return parsedCapabilities{}
+	}
+	if trimmed[0] == '[' {
+		var list []string
+		if err := json.Unmarshal(trimmed, &list); err != nil {
+			return parsedCapabilities{}
+		}
+		out := parsedCapabilities{list: true}
+		for _, capability := range list {
+			switch capability {
+			case "tools":
+				out.hasTools = true
+			case "reasoning":
+				out.reasoning = true
+			case "vision":
+				out.hasVision = true
+			case "audio":
+				out.hasAudio = true
+			}
+		}
+		return out
+	}
+	var object struct {
+		Tools *struct {
+			Supported bool `json:"supported"`
+		} `json:"tools"`
+		Reasoning *struct {
+			Supported bool `json:"supported"`
+		} `json:"reasoning"`
+	}
+	if err := json.Unmarshal(trimmed, &object); err != nil {
+		return parsedCapabilities{}
+	}
+	out := parsedCapabilities{object: true}
+	if object.Tools != nil {
+		supported := object.Tools.Supported
+		out.tools = &supported
+	}
+	if object.Reasoning != nil && object.Reasoning.Supported {
+		out.reasoning = true
+	}
+	return out
 }
 
 func rawPricingValue(raw json.RawMessage) string {

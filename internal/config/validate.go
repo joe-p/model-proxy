@@ -116,14 +116,20 @@ func resolve(envPath, configDir string, raw rawConfig, dotenv map[string]string)
 		}
 		codexProvider := isCodexProvider(providerType)
 		openCodeGoProvider := isOpenCodeGoProvider(providerType)
+		ompPassProvider := isOMPPassProvider(providerType)
 
 		if rawProvider.AuthDir != "" && !codexProvider {
 			return nil, fmt.Errorf("provider %q: auth_dir is only supported for codex providers", name)
 		}
 
 		baseURLValue := rawProvider.BaseURL
-		if strings.TrimSpace(baseURLValue) == "" && openCodeGoProvider {
-			baseURLValue = defaultOpenCodeGoBaseURL
+		if strings.TrimSpace(baseURLValue) == "" {
+			switch {
+			case openCodeGoProvider:
+				baseURLValue = defaultOpenCodeGoBaseURL
+			case ompPassProvider:
+				baseURLValue = defaultOMPPassBaseURL
+			}
 		}
 		baseURL, err := validateBaseURL(baseURLValue)
 		if err != nil {
@@ -132,8 +138,13 @@ func resolve(envPath, configDir string, raw rawConfig, dotenv map[string]string)
 
 		apiKey := ""
 		apiKeyEnv := strings.TrimSpace(rawProvider.APIKeyEnv)
-		if apiKeyEnv == "" && openCodeGoProvider {
-			apiKeyEnv = "OPENCODE_API_KEY"
+		if apiKeyEnv == "" {
+			switch {
+			case openCodeGoProvider:
+				apiKeyEnv = "OPENCODE_API_KEY"
+			case ompPassProvider:
+				apiKeyEnv = "STENCIL_API_KEY"
+			}
 		}
 		if apiKeyEnv != "" {
 			var ok bool
@@ -157,7 +168,7 @@ func resolve(envPath, configDir string, raw rawConfig, dotenv map[string]string)
 		}
 
 		billingMode := strings.TrimSpace(rawProvider.BillingMode)
-		if billingMode == "" && (codexProvider || openCodeGoProvider) {
+		if billingMode == "" && (codexProvider || openCodeGoProvider || ompPassProvider) {
 			billingMode = "subscription"
 		}
 		if err := validateLogValue(billingMode, fmt.Sprintf("provider %q billing_mode", name)); err != nil {
@@ -471,7 +482,14 @@ func isOpenCodeGoProvider(providerType string) bool {
 	return providerType == "opencode-go" || providerType == "opencode"
 }
 
-const defaultOpenCodeGoBaseURL = "https://opencode.ai/inference/go/openai/v1"
+func isOMPPassProvider(providerType string) bool {
+	return providerType == "omp-pass" || providerType == "omp" || providerType == "stencil"
+}
+
+const (
+	defaultOpenCodeGoBaseURL = "https://opencode.ai/inference/go/openai/v1"
+	defaultOMPPassBaseURL    = "https://cloud.stencil.so/v1"
+)
 
 const (
 	defaultPricingURL     = "https://models.dev/api.json"

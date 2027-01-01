@@ -89,8 +89,8 @@
   // Provider keys are local names. "type" selects the implementation and may
   // be omitted when it matches the provider name. Supported types are
   // "openrouter", "openai-compatible" (aliases: "openai", "phala",
-  // "private-ai-gateway"), "opencode-go" (alias: "opencode"), and "codex"
-  // (alias: "chatgpt").
+  // "private-ai-gateway"), "opencode-go" (alias: "opencode"), "omp-pass"
+  // (aliases: "omp", "stencil"), and "codex" (alias: "chatgpt").
   "providers": {
     "openrouter": {
       "type": "openrouter",
@@ -156,6 +156,18 @@
     // "opencode-go": {
     //   "type": "opencode-go",
     //   "api_key_env": "OPENCODE_API_KEY"
+    // },
+
+    // omp pass (Stencil Cloud) subscription. base_url defaults to
+    // https://cloud.stencil.so/v1, api_key_env defaults to STENCIL_API_KEY
+    // (a personal sk-omp-... key), and billing_mode defaults to "subscription".
+    // Inference uses the OpenAI-compatible routes under base_url, and
+    // GET /omp-pass/usage forwards the pass's subscription usage payload.
+    //
+    // "omp-pass": {
+    //   "type": "omp-pass",
+    //   "api_key_env": "STENCIL_API_KEY",
+    //   "passthrough_models": true
     // },
 
     // ChatGPT/Codex subscription credentials from the OpenAI Codex CLI.

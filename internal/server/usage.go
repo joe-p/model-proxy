@@ -28,6 +28,13 @@ func (s *Server) handleOpenCodeGoUsage(w http.ResponseWriter, r *http.Request) {
 	s.handleSubscriptionUsage(w, r, isOpenCodeGoProviderType, "opencode-go")
 }
 
+// handleOMPPassUsage proxies the omp pass (Stencil Cloud) subscription usage
+// endpoint through an omp-pass provider. The upstream payload is returned
+// unchanged.
+func (s *Server) handleOMPPassUsage(w http.ResponseWriter, r *http.Request) {
+	s.handleSubscriptionUsage(w, r, isOMPPassProviderType, "omp-pass")
+}
+
 // maxUnifiedUsageBodyBytes bounds the upstream usage payload buffered before
 // it is wrapped in the unified response.
 const maxUnifiedUsageBodyBytes = 1 << 20
@@ -38,9 +45,9 @@ type unifiedUsageResponse struct {
 }
 
 // handleUnifiedUsage serves subscription usage for the provider that owns the
-// requested model. The response is {"type":"openai"|"opencode","usage":...},
-// where usage is the provider's usage payload: Codex's raw usage object, or
-// the value of the OpenCode Go response's "usage" field.
+// requested model. The response is {"type":"openai"|"opencode"|"omp","usage":...},
+// where usage is the provider's usage payload: Codex's and omp pass's raw
+// usage object, or the value of the OpenCode Go response's "usage" field.
 func (s *Server) handleUnifiedUsage(w http.ResponseWriter, r *http.Request) {
 	lr := logRecordFrom(r.Context())
 	if r.Method != http.MethodGet {
@@ -218,6 +225,8 @@ func usageTypeForProvider(providerCfg config.ProviderConfig) (string, bool) {
 		return "openai", true
 	case "opencode-go", "opencode":
 		return "opencode", true
+	case "omp-pass", "omp", "stencil":
+		return "omp", true
 	default:
 		return "", false
 	}
@@ -328,4 +337,9 @@ func isCodexProviderType(providerCfg config.ProviderConfig) bool {
 func isOpenCodeGoProviderType(providerCfg config.ProviderConfig) bool {
 	kind := providerType(providerCfg)
 	return kind == "opencode-go" || kind == "opencode"
+}
+
+func isOMPPassProviderType(providerCfg config.ProviderConfig) bool {
+	kind := providerType(providerCfg)
+	return kind == "omp-pass" || kind == "omp" || kind == "stencil"
 }

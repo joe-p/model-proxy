@@ -16,6 +16,7 @@ import (
 	"github.com/joe-p/model-proxy/internal/pricing"
 	"github.com/joe-p/model-proxy/internal/provider"
 	"github.com/joe-p/model-proxy/internal/provider/codex"
+	"github.com/joe-p/model-proxy/internal/provider/omppass"
 	"github.com/joe-p/model-proxy/internal/provider/openai"
 	"github.com/joe-p/model-proxy/internal/provider/opencodego"
 	"github.com/joe-p/model-proxy/internal/provider/openrouter"
@@ -264,6 +265,20 @@ func buildProviders(cfg *config.Config) (map[string]provider.Provider, error) {
 			result[name] = p
 		case "opencode-go", "opencode":
 			p, err := opencodego.New(
+				providerCfg.Name,
+				providerCfg.BaseURL,
+				providerCfg.APIKey,
+				providerCfg.DialTimeout,
+				providerCfg.ResponseHeaderTimeout,
+				providerCfg.ImagesPath,
+				providerCfg.Headers,
+			)
+			if err != nil {
+				return nil, fmt.Errorf("provider %q: %w", name, err)
+			}
+			result[name] = p
+		case "omp-pass", "omp", "stencil":
+			p, err := omppass.New(
 				providerCfg.Name,
 				providerCfg.BaseURL,
 				providerCfg.APIKey,

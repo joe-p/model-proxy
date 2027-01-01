@@ -239,8 +239,14 @@ func New(cfg *config.Config, providers map[string]provider.Provider, logger *slo
 	// opencode-go provider.
 	s.mux.HandleFunc("/inference/go/v1/usage", s.handleOpenCodeGoUsage)
 	s.mux.HandleFunc("/opencode-go/usage", s.handleOpenCodeGoUsage)
+	// omp pass (Stencil Cloud) exposes subscription usage at /v1/usage; the
+	// /v1/usage path is reserved for the unified endpoint, so mirror the
+	// provider under /omp-pass/usage (with alias paths).
+	s.mux.HandleFunc("/omp-pass/usage", s.handleOMPPassUsage)
+	s.mux.HandleFunc("/omp/usage", s.handleOMPPassUsage)
+	s.mux.HandleFunc("/stencil/usage", s.handleOMPPassUsage)
 	// Unified usage selects the provider usage endpoint from ?model=<alias>
-	// and wraps the payload as {"type":"openai"|"opencode","usage":...}.
+	// and wraps the payload as {"type":"openai"|"opencode"|"omp","usage":...}.
 	s.mux.HandleFunc("/v1/usage", s.handleUnifiedUsage)
 	s.mux.HandleFunc("/usage", s.handleUnifiedUsage)
 	// Claude Code points ANTHROPIC_BASE_URL at /claude_sub/ and sends its own
